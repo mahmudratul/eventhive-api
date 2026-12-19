@@ -42,7 +42,7 @@ export const initDB = async (): Promise<void> => {
     CREATE TABLE IF NOT EXISTS bookings (
       id SERIAL PRIMARY KEY,
       event_id INT NOT NULL REFERENCES events(id) ON DELETE CASCADE,
-       attendee_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    attendee_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       tickets_booked INT NOT NULL CHECK (tickets_booked > 0),
       total_price NUMERIC(10, 2) NOT NULL CHECK (total_price >= 0),
       status VARCHAR(20) NOT NULL DEFAULT 'confirmed'
