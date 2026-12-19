@@ -3,13 +3,12 @@ import { Response } from "express";
 const sendResponse=(
     res: Response,
     statuscode: number,
-    success: boolean,
     message: string,
-    data?: any,
+    data: unknown,
    
 )=>{
     res.status(statuscode).json({
-        success,
+        success: true,
         message,
         data,
     });
