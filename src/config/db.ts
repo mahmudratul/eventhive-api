@@ -52,5 +52,5 @@ export const initDB = async (): Promise<void> => {
     );
   `);
 
-    console.log("Database tables are ready");
+   
 };
