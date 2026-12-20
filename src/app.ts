@@ -1,6 +1,7 @@
 import express, { Request, Response } from "express";
 import { errorHandler, notFound } from "./middleware/error.middleware";
 import authRoutes from "./modules/auth/auth.route";
+import auth from "./middleware/auth.middleware";
 
 const app = express();
 
@@ -11,6 +12,7 @@ app.use(express.json());
 app.get("/", (req: Request, res: Response) => {
   res.json({ success: true, message: "EventHive API is running" });
 });
+
 
 //auth
 app.use("/api/v1/auth", authRoutes);
