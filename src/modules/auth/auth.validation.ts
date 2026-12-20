@@ -29,3 +29,17 @@ export const validateSignup = (body: any): FieldError[] => {
 
   return errors;
 };
+
+//login validation
+export const validateLogin = (body: any): FieldError[] => {
+  const errors: FieldError[] = [];
+
+  if (typeof body.email !== "string" || body.email.trim() === "") {
+    errors.push({ field: "email", message: "Email is required" });
+  }
+  if (typeof body.password !== "string" || body.password === "") {
+    errors.push({ field: "password", message: "Password is required" });
+  }
+
+  return errors;
+};

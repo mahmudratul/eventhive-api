@@ -1,6 +1,10 @@
 import bcrypt from "bcrypt";
 import { pool } from "../../config/db";
 import AppError from "../../utils/AppError";
+import jwt from "jsonwebtoken";
+import config from "../../config/env";
+import {SignOptions} from "jsonwebtoken";
+
 
 type SignupInput ={
   name: string;
@@ -25,10 +29,43 @@ const signup = async (input: SignupInput) => {
      VALUES ($1, $2, $3, $4)
      RETURNING id, name, email, role, created_at, updated_at`,
     [input.name.trim(), email, hashedPassword, input.role || "attendee"]
-  );
+  
+);
 
   return result.rows[0];
 };
 
 
-export const authService = { signup };
+const login = async (emailInput: string, password: string) => {
+  const email = emailInput.trim().toLowerCase();
+
+
+  const result = await pool.query("SELECT * FROM users WHERE email = $1", [email]);
+  const user = result.rows[0];
+
+  if (!user) {
+    
+    throw new AppError(401, "Invalid email or password");
+  }
+
+  const isMatch = await bcrypt.compare(password, user.password);
+  if (!isMatch) {
+    throw new AppError(401, "Invalid email or password");
+  }
+
+  const token = jwt.sign({ id: user.id, role: user.role }, config.jwtSecret, {
+    expiresIn: config.jwtExpiresIn as SignOptions["expiresIn"],
+  });
+
+  return {
+    token,
+    user: {
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      role: user.role,
+    },
+  };
+};
+
+export const authService = { signup, login };
