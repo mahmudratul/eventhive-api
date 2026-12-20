@@ -12,8 +12,8 @@ export const initDB = async (): Promise<void> => {
     await pool.query(`
     CREATE TABLE IF NOT EXISTS users (
       id SERIAL PRIMARY KEY,
-        name VARCHAR(65) NOT NULL,
-      email VARCHAR(80) NOT NULL UNIQUE,
+        name VARCHAR(85) NOT NULL,
+      email VARCHAR(95) NOT NULL UNIQUE,
       password TEXT NOT NULL,
       role VARCHAR(20) NOT NULL DEFAULT 'attendee'
      CHECK (role IN ('attendee', 'organizer')),

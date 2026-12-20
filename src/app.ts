@@ -1,26 +1,22 @@
-import express from "express";
-import { Request, Response } from "express";
+import express, { Request, Response } from "express";
 import { errorHandler, notFound } from "./middleware/error.middleware";
-
+import authRoutes from "./modules/auth/auth.route";
 
 const app = express();
 
+// Middleware 
 app.use(express.json());
-app.use(notFound);
-app.use(errorHandler);
 
-
+//  Routes
 app.get("/", (req: Request, res: Response) => {
   res.json({ success: true, message: "EventHive API is running" });
 });
 
+//auth
+app.use("/api/v1/auth", authRoutes);
 
-
-
-
-
-
-
-
+// error Catch
+app.use(notFound);
+app.use(errorHandler);
 
 export default app;
