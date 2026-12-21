@@ -127,6 +127,7 @@ var sendResponse_default = sendResponse;
 
 // src/modules/auth/auth.service.ts
 import bcrypt from "bcrypt";
+import jwt from "jsonwebtoken";
 var signup = async (input) => {
   const email = input.email.trim().toLowerCase();
   const existing = await pool.query("SELECT id FROM users WHERE email = $1", [email]);
@@ -138,11 +139,35 @@ var signup = async (input) => {
     `INSERT INTO users (name, email, password, role)
      VALUES ($1, $2, $3, $4)
      RETURNING id, name, email, role, created_at, updated_at`,
-    [input.name.trim(), email, hashedPassword, input.role]
+    [input.name.trim(), email, hashedPassword, input.role || "attendee"]
   );
   return result.rows[0];
 };
-var authService = { signup };
+var login = async (emailInput, password) => {
+  const email = emailInput.trim().toLowerCase();
+  const result = await pool.query("SELECT * FROM users WHERE email = $1", [email]);
+  const user = result.rows[0];
+  if (!user) {
+    throw new AppError_default(401, "Invalid email or password");
+  }
+  const isMatch = await bcrypt.compare(password, user.password);
+  if (!isMatch) {
+    throw new AppError_default(401, "Invalid email or password");
+  }
+  const token = jwt.sign({ id: user.id, role: user.role }, env_default.jwtSecret, {
+    expiresIn: env_default.jwtExpiresIn
+  });
+  return {
+    token,
+    user: {
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      role: user.role
+    }
+  };
+};
+var authService = { signup, login };
 
 // src/modules/auth/auth.validation.ts
 var emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -166,6 +191,16 @@ var validateSignup = (body) => {
   }
   return errors;
 };
+var validateLogin = (body) => {
+  const errors = [];
+  if (typeof body.email !== "string" || body.email.trim() === "") {
+    errors.push({ field: "email", message: "Email is required" });
+  }
+  if (typeof body.password !== "string" || body.password === "") {
+    errors.push({ field: "password", message: "Password is required" });
+  }
+  return errors;
+};
 
 // src/modules/auth/auth.controller.ts
 var signup2 = async (req, res) => {
@@ -177,22 +212,308 @@ var signup2 = async (req, res) => {
   const user = await authService.signup(body);
   sendResponse_default(res, 201, "User registered successfully", user);
 };
-var authController = { signup: signup2 };
+var login2 = async (req, res) => {
+  const body = req.body ?? {};
+  const errors = validateLogin(body);
+  if (errors.length > 0) {
+    throw new AppError_default(400, "Validation Error", errors);
+  }
+  const result = await authService.login(body.email, body.password);
+  sendResponse_default(res, 200, "Login successful", result);
+};
+var authController = { signup: signup2, login: login2 };
 
 // src/modules/auth/auth.route.ts
 var router = Router();
 router.post("/signup", authController.signup);
+router.post("/login", authController.login);
 var auth_route_default = router;
+
+// src/modules/event/event.route.ts
+import { Router as Router2 } from "express";
+
+// src/middleware/auth.middleware.ts
+import jwt2 from "jsonwebtoken";
+var auth = (...allowedRoles) => {
+  return (req, res, next) => {
+    const header = req.headers.authorization;
+    if (!header) {
+      throw new AppError_default(401, "Unauthorized: token is missing");
+    }
+    const token = header.startsWith("Bearer ") ? header.slice(7) : header;
+    let decoded;
+    try {
+      decoded = jwt2.verify(token, env_default.jwtSecret);
+    } catch {
+      throw new AppError_default(401, "Unauthorized: invalid or expired token");
+    }
+    req.user = { id: decoded.id, role: decoded.role };
+    if (allowedRoles.length > 0 && !allowedRoles.includes(decoded.role)) {
+      throw new AppError_default(403, "Forbidden: you do not have permission");
+    }
+    next();
+  };
+};
+var auth_middleware_default = auth;
+
+// src/utils/parseId.ts
+var parseId = (value) => {
+  const id = Number(value);
+  if (!Number.isInteger(id) || id <= 0) {
+    throw new AppError_default(400, "Invalid id", [
+      {
+        field: "id",
+        message: "Id must be a positive integer"
+      }
+    ]);
+  }
+  return id;
+};
+var parseId_default = parseId;
+
+// src/modules/event/event.validation.ts
+var EVENT_FIELDS = [
+  "title",
+  "description",
+  "category",
+  "date",
+  "location",
+  "total_seats",
+  "price"
+];
+var checkField = (field, value, errors) => {
+  if (["title", "description", "category", "location"].includes(field)) {
+    if (typeof value !== "string" || value.trim() === "") {
+      errors.push({
+        field,
+        message: `${field} must be a non-empty string`
+      });
+    }
+  }
+  if (field === "date") {
+    if (typeof value !== "string" || isNaN(new Date(value).getTime())) {
+      errors.push({
+        field,
+        message: "date must be a valid date"
+      });
+    }
+  }
+  if (field === "total_seats") {
+    if (!Number.isInteger(value) || value <= 0) {
+      errors.push({ field, message: "total_seats must be an integer greater than 0" });
+    }
+  }
+  if (field === "price") {
+    if (typeof value !== "number" || isNaN(value) || value < 0) {
+      errors.push({ field, message: "price must be a number 0 or greater" });
+    }
+  }
+};
+var validateCreateEvent = (body) => {
+  const errors = [];
+  for (const field of EVENT_FIELDS) {
+    if (body[field] === void 0) {
+      errors.push({ field, message: `${field} is required` });
+    } else {
+      checkField(field, body[field], errors);
+    }
+  }
+  return errors;
+};
+var validateUpdateEvent = (body) => {
+  const errors = [];
+  const sentFields = EVENT_FIELDS.filter((field) => body[field] !== void 0);
+  if (sentFields.length === 0) {
+    errors.push({ field: "body", message: "Provide at least one field to update" });
+  }
+  for (const field of sentFields) {
+    checkField(field, body[field], errors);
+  }
+  return errors;
+};
+
+// src/modules/event/event.service.ts
+var createEvent = async (input, organizerId) => {
+  const result = await pool.query(
+    `INSERT INTO events
+       (title, description, category, date, location, total_seats, available_seats, price, organizer_id)
+     VALUES ($1, $2, $3, $4, $5, $6, $6, $7, $8)
+     RETURNING *`,
+    [
+      input.title,
+      input.description,
+      input.category,
+      input.date,
+      input.location,
+      input.total_seats,
+      input.price,
+      organizerId
+    ]
+  );
+  return result.rows[0];
+};
+var getAllEvents = async (search) => {
+  if (search) {
+    const result2 = await pool.query(
+      `SELECT * FROM events
+       WHERE title ILIKE $1 OR description ILIKE $1
+       ORDER BY created_at DESC`,
+      [`%${search}%`]
+    );
+    return result2.rows;
+  }
+  const result = await pool.query("SELECT * FROM events ORDER BY created_at DESC");
+  return result.rows;
+};
+var getEventById = async (id) => {
+  const result = await pool.query(
+    `SELECT e.*, u.name AS organizer_name, u.email AS organizer_email
+     FROM events e
+     JOIN users u ON e.organizer_id = u.id
+     WHERE e.id = $1`,
+    [id]
+  );
+  const row = result.rows[0];
+  if (!row) {
+    throw new AppError_default(404, "Event not found");
+  }
+  return {
+    id: row.id,
+    title: row.title,
+    description: row.description,
+    category: row.category,
+    date: row.date,
+    location: row.location,
+    total_seats: row.total_seats,
+    available_seats: row.available_seats,
+    price: row.price,
+    organizer_id: row.organizer_id,
+    organizer: {
+      id: row.organizer_id,
+      name: row.organizer_name,
+      email: row.organizer_email
+    },
+    created_at: row.created_at,
+    updated_at: row.updated_at
+  };
+};
+var findOwnedEvent = async (eventId, userId) => {
+  const result = await pool.query("SELECT * FROM events WHERE id = $1", [eventId]);
+  const event = result.rows[0];
+  if (!event) {
+    throw new AppError_default(404, "Event not found");
+  }
+  if (event.organizer_id !== userId) {
+    throw new AppError_default(403, "Forbidden: you are not the organizer of this event");
+  }
+  return event;
+};
+var updateEvent = async (eventId, userId, body) => {
+  await findOwnedEvent(eventId, userId);
+  const setParts = [];
+  const values = [];
+  for (const field of EVENT_FIELDS) {
+    if (body[field] !== void 0) {
+      values.push(body[field]);
+      setParts.push(`${field} = $${values.length}`);
+    }
+  }
+  if (body.total_seats !== void 0) {
+    const soldResult = await pool.query(
+      `SELECT COALESCE(SUM(tickets_booked), 0)::int AS sold
+       FROM bookings
+       WHERE event_id = $1 AND status = 'confirmed'`,
+      [eventId]
+    );
+    const sold = soldResult.rows[0].sold;
+    const newAvailable = body.total_seats - sold;
+    if (newAvailable < 0) {
+      throw new AppError_default(400, `total_seats cannot be lower than tickets already sold (${sold})`);
+    }
+    values.push(newAvailable);
+    setParts.push(`available_seats = $${values.length}`);
+  }
+  setParts.push("updated_at = NOW()");
+  values.push(eventId);
+  const sql = `UPDATE events SET ${setParts.join(", ")} WHERE id = $${values.length} RETURNING *`;
+  const result = await pool.query(sql, values);
+  return result.rows[0];
+};
+var deleteEvent = async (eventId, userId) => {
+  await findOwnedEvent(eventId, userId);
+  const confirmed = await pool.query(
+    "SELECT COUNT(*)::int AS count FROM bookings WHERE event_id = $1 AND status = 'confirmed'",
+    [eventId]
+  );
+  if (confirmed.rows[0].count > 0) {
+    throw new AppError_default(400, "Cannot delete an event that has confirmed bookings");
+  }
+  await pool.query("DELETE FROM events WHERE id = $1", [eventId]);
+};
+var eventService = { createEvent, getAllEvents, getEventById, updateEvent, deleteEvent };
+
+// src/modules/event/event.controller.ts
+var createEvent2 = async (req, res) => {
+  const body = req.body ?? {};
+  const errors = validateCreateEvent(body);
+  if (errors.length > 0) {
+    throw new AppError_default(400, "Validation Error", errors);
+  }
+  const event = await eventService.createEvent(body, req.user.id);
+  sendResponse_default(res, 201, "Event created successfully", event);
+};
+var getAllEvents2 = async (req, res) => {
+  const search = typeof req.query.search === "string" ? req.query.search : void 0;
+  const events = await eventService.getAllEvents(search);
+  sendResponse_default(res, 200, "Events retrieved successfully", events);
+};
+var getEventById2 = async (req, res) => {
+  const id = parseId_default(req.params.id);
+  const event = await eventService.getEventById(id);
+  sendResponse_default(res, 200, "Event retrieved successfully", event);
+};
+var updateEvent2 = async (req, res) => {
+  const id = parseId_default(req.params.id);
+  const body = req.body ?? {};
+  const errors = validateUpdateEvent(body);
+  if (errors.length > 0) {
+    throw new AppError_default(400, "Validation Error", errors);
+  }
+  const event = await eventService.updateEvent(id, req.user.id, body);
+  sendResponse_default(res, 200, "Event updated successfully", event);
+};
+var deleteEvent2 = async (req, res) => {
+  const id = parseId_default(req.params.id);
+  await eventService.deleteEvent(id, req.user.id);
+  sendResponse_default(res, 200, "Event deleted successfully", null);
+};
+var eventController = {
+  createEvent: createEvent2,
+  getAllEvents: getAllEvents2,
+  getEventById: getEventById2,
+  updateEvent: updateEvent2,
+  deleteEvent: deleteEvent2
+};
+
+// src/modules/event/event.route.ts
+var router2 = Router2();
+router2.post("/", auth_middleware_default("organizer"), eventController.createEvent);
+router2.get("/", eventController.getAllEvents);
+router2.get("/:id", eventController.getEventById);
+router2.patch("/:id", auth_middleware_default(), eventController.updateEvent);
+router2.delete("/:id", auth_middleware_default(), eventController.deleteEvent);
+var event_route_default = router2;
 
 // src/app.ts
 var app = express();
 app.use(express.json());
-app.use(notFound);
-app.use(errorHandler);
-app.use("/api/v1/auth", auth_route_default);
 app.get("/", (req, res) => {
   res.json({ success: true, message: "EventHive API is running" });
 });
+app.use("/api/v1/auth", auth_route_default);
+app.use("/api/v1/events", event_route_default);
+app.use(notFound);
+app.use(errorHandler);
 var app_default = app;
 
 // src/server.ts

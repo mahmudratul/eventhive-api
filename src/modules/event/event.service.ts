@@ -166,4 +166,4 @@ const deleteEvent = async (eventId: number, userId: number) => {
 
 
 
-export const eventService = { createEvent, getAllEvents, getEventById, updateEvent, deleteEvent };
+export const eventService = { createEvent, getAllEvents, getEventById, updateEvent, deleteEvent, };
