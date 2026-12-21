@@ -3,6 +3,7 @@ import { errorHandler, notFound } from "./middleware/error.middleware";
 import authRoutes from "./modules/auth/auth.route";
 import auth from "./middleware/auth.middleware";
 import eventRoutes from "./modules/event/event.route";
+import bookingRoutes from "./modules/booking/booking.route";
 
 const app = express();
 
@@ -15,11 +16,13 @@ app.get("/", (req: Request, res: Response) => {
 });
 
 
-//auth
 app.use("/api/v1/auth", authRoutes);
 
-// error Catch
+
+
 app.use("/api/v1/events", eventRoutes);
+
+app.use("/api/v1/bookings", bookingRoutes);
 app.use(notFound);
 app.use(errorHandler);
 
