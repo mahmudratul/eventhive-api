@@ -1,5 +1,6 @@
 import { pool } from "../../config/db";
 import AppError from "../../utils/AppError";
+import { EVENT_FIELDS } from "./event.validation";
 
 type EventInput = {
   title: string;
@@ -17,6 +18,7 @@ const createEvent = async (input: EventInput, organizerId: number) => {
        (title, description, category, date, location, total_seats, available_seats, price, organizer_id)
      VALUES ($1, $2, $3, $4, $5, $6, $6, $7, $8)
      RETURNING *`,
+     
     [
       input.title,
       input.description,
@@ -81,4 +83,87 @@ const getEventById = async (id: number) => {
   };
 };
 
-export const eventService = { createEvent, getAllEvents, getEventById };
+
+const findOwnedEvent = async (eventId: number, userId: number) => {
+  const result = await pool.query("SELECT * FROM events WHERE id = $1", [eventId]);
+  const event = result.rows[0];
+
+  if (!event) {
+    throw new AppError(404, "Event not found");
+  }
+  if (event.organizer_id !== userId) {
+    throw new AppError(403, "Forbidden: you are not the organizer of this event");
+  }
+  return event;
+};
+
+
+
+
+const updateEvent = async (eventId: number, userId: number, body: any) => {
+  await findOwnedEvent(eventId, userId);
+
+  const setParts: string[] =[];
+  const values: unknown[] = [];
+
+  for (const field of EVENT_FIELDS) {
+
+    if (body[field] !== undefined) {
+      values.push(body[field]);
+      setParts.push(`${field} = $${values.length}`);
+    }
+  }
+    if (body.total_seats !== undefined) {
+    const soldResult = await pool.query(
+      `SELECT COALESCE(SUM(tickets_booked), 0)::int AS sold
+       FROM bookings
+       WHERE event_id = $1 AND status = 'confirmed'`,[eventId]
+    );
+    const sold: number = soldResult.rows[0].sold;
+    const newAvailable = body.total_seats - sold;
+
+    if (newAvailable < 0) {
+      throw new AppError(400, `total_seats cannot be lower than tickets already sold (${sold})`);
+    }
+
+    values.push(newAvailable);
+    setParts.push(`available_seats = $${values.length}`);
+  }
+
+  setParts.push("updated_at = NOW()");
+
+  values.push(eventId);
+  const sql = `UPDATE events SET ${setParts.join(", ")} WHERE id = $${values.length} RETURNING *`;
+
+  const result = await pool.query(sql, values);
+  return result.rows[0];
+};
+
+
+
+const deleteEvent = async (eventId: number, userId: number) => {
+  await findOwnedEvent(eventId, userId);
+
+  const confirmed = await pool.query(
+    "SELECT COUNT(*)::int AS count FROM bookings WHERE event_id = $1 AND status = 'confirmed'",
+    [eventId]
+  );
+  if (confirmed.rows[0].count > 0) {
+   
+    throw new AppError(400, "Cannot delete an event that has confirmed bookings");
+  }
+
+
+
+  await pool.query("DELETE FROM events WHERE id = $1", [eventId]);
+};
+
+
+
+
+
+
+
+
+
+export const eventService = { createEvent, getAllEvents, getEventById, updateEvent, deleteEvent };

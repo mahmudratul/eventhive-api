@@ -42,9 +42,26 @@ export const validateCreateEvent = (body: any): FieldError[] => {
   for (const field of EVENT_FIELDS) {
     if (body[field] === undefined) {
       errors.push({ field, message: `${field} is required` });
-    } else {
+    } 
+    else {
       checkField(field, body[field], errors);
     }
+  }
+
+  return errors;
+};
+
+
+export const validateUpdateEvent = (body: any): FieldError[] => {
+  const errors: FieldError[] =[];
+
+  const sentFields =EVENT_FIELDS.filter((field) => body[field] !== undefined);
+
+  if (sentFields.length === 0) {
+    errors.push({ field: "body", message: "Provide at least one field to update" });
+  }
+  for (const field of sentFields) {
+    checkField(field, body[field], errors);
   }
 
   return errors;
